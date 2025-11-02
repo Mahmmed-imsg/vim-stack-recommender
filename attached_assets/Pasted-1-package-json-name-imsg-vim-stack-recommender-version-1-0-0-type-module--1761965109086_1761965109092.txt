@@ -1,0 +1,457 @@
+1) package.json
+{
+  "name": "imsg-vim-stack-recommender",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "2.8.5",
+    "dotenv": "16.4.5",
+    "express": "4.19.2",
+    "openai": "4.56.0"
+  }
+}
+
+2) .env
+OPENAI_API_KEY=YOUR_OPENAI_KEY_HERE
+PORT=3000
+
+
+In Replit: create a Secret named OPENAI_API_KEY with your key (don’t hardcode). Replit auto-injects it; you can skip the .env file if using Secrets.
+
+3) server.js
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import OpenAI from "openai";
+
+dotenv.config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+app.use(express.static("public"));
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY
+});
+
+/**
+ * Schema we want from the model to render cleanly on UI
+ * {
+ *   industry:"Healthcare",
+ *   classification:{system:"ANZSIC|NAICS|ISIC", path:["Division","Class","Group"]},
+ *   vim_map:{
+ *     venture_build:{ label:"Venture Build (Engineering/Prototyping)", items:[{name, why, tools:[{name, logo, category}]}]},
+ *     venture_launch:{ label:"Venture Launch (Product Management)", items:[...]},
+ *     cross_cutting:{ label:"Cross-Cutting (Governance, Security, IP)", items:[...] }
+ *   },
+ *   stakeholders:{
+ *     entrepreneurs:[{role, needs}],
+ *     investors:[{role, needs}],
+ *     validators:[{role, needs}],
+ *     partners:[{role, needs}]
+ *   },
+ *   visuals:{
+ *     theme:{primary:"#14b8a6", secondary:"#d946ef", accents:["#6d28d9","#86efac","#3b34a5"]},
+ *     badges:["IMSG","IMSG VIM","TBPIEB","WBT with T&T"]
+ *   },
+ *   quick_start:["Step 1 ...","Step 2 ...","Step 3 ..."]
+ * }
+ */
+
+app.post("/api/recommend", async (req, res) => {
+  try {
+    const { industry = "General", division = "", subgroup = "" } = req.body || {};
+
+    const prompt = `
+You are designing an AI-generated stack & workflow for the IMSG **Venture Intelligence Model (IMSG VIM)**.
+Return **valid JSON only** matching the schema below (no markdown, no commentary).
+
+User selection:
+- Industry: ${industry}
+- Division/Subgroup: ${division || "(none)"} / ${subgroup || "(none)"}
+
+Constraints & Branding (very important):
+- Use IMSG theme colors: primary #14b8a6 (teal), secondary #d946ef (magenta), accents #6d28d9, #86efac, #3b34a5.
+- Refer to pillars & culture: TBPIEB (The Big Picture/Pie Is Extremely Big) and WBT with T&T (We Build Trust with Truth & Transparency).
+- Map recommendations explicitly to VIM flows:
+  • Venture Build (Engineering/Prototyping)
+  • Venture Launch (Product Management)
+  • Cross-Cutting (Governance, Security, IP, Risk)
+- Include relevant tools (neutral & mix-and-match), e.g. OpenAI, GitHub, Replit, Bubble, n8n, Notion, Slack, Trello/Jira, Figma, Postgres, Pinecone, Airbyte, Supabase, BigQuery, Power BI, Mind-map tools, etc. Prefer neutral stance; multiple alternatives where sensible.
+- Each tool: {name, logo (public logo URL or empty), category}
+- Keep 5–8 concise bullet points per section. Be specific, pragmatic, and ROI-minded.
+
+JSON schema to return:
+{
+  "industry": string,
+  "classification": {
+    "system": "ANZSIC" | "NAICS" | "ISIC" | "Other",
+    "path": string[]
+  },
+  "vim_map": {
+    "venture_build": {
+      "label": "Venture Build (Engineering/Prototyping)",
+      "items": [
+        {"name": string, "why": string, "tools":[{"name":string,"logo":string,"category":string}]}
+      ]
+    },
+    "venture_launch": {
+      "label": "Venture Launch (Product Management)",
+      "items": [
+        {"name": string, "why": string, "tools":[{"name":string,"logo":string,"category":string}]}
+      ]
+    },
+    "cross_cutting": {
+      "label": "Cross-Cutting (Governance, Security, IP)",
+      "items": [
+        {"name": string, "why": string, "tools":[{"name":string,"logo":string,"category":string}]}
+      ]
+    }
+  },
+  "stakeholders": {
+    "entrepreneurs":[{"role":string,"needs":string}],
+    "investors":[{"role":string,"needs":string}],
+    "validators":[{"role":string,"needs":string}],
+    "partners":[{"role":string,"needs":string}]
+  },
+  "visuals": {
+    "theme":{"primary":"#14b8a6","secondary":"#d946ef","accents":["#6d28d9","#86efac","#3b34a5"]},
+    "badges":["IMSG","IMSG VIM","TBPIEB","WBT with T&T"]
+  },
+  "quick_start":[string,string,string]
+}
+
+Return only the JSON.
+    `.trim();
+
+    const resp = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: "You are a precise JSON API that returns ONLY valid JSON per the schema. Never include markdown fences." },
+        { role: "user", content: prompt }
+      ]
+    });
+
+    const text = resp.choices?.[0]?.message?.content?.trim() || "{}";
+
+    // Try to parse safely
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      // attempt to salvage by trimming code fences if present
+      const cleaned = text.replace(/^```json|```$/g, "").trim();
+      data = JSON.parse(cleaned);
+    }
+
+    res.json({ ok: true, data });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: "Failed to generate recommendation" });
+  }
+});
+
+app.listen(process.env.PORT || 3000, () => {
+  console.log(`IMSG VIM server on :${process.env.PORT || 3000}`);
+});
+
+4) public/index.html
+
+Paste this whole file. It keeps your magenta–teal aesthetic, your VIM sections, and renders the AI results into cards + a donut-style visual. It also shows IMSG / VIM / TBPIEB / WBT with T&T badges.
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IMSG VIM — Stack Recommender</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --indigo:#3b34a5; --purple:#6d28d9; --teal:#14b8a6; --mint:#86efac; --magenta:#d946ef;
+  --bg:#fff; --text:#0f172a; --muted:#475569; --border:#e2e8f0;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial;background:linear-gradient(180deg,#fff 0%, #fbfdff 100%);color:var(--text)}
+.container{max-width:1100px;margin:0 auto;padding:18px 18px 56px}
+
+/* Header */
+h1{font-family:Poppins,Inter,sans-serif;font-size:clamp(22px,3vw,30px);margin:8px 0 4px}
+.sub{color:var(--muted);margin:0 0 16px}
+
+/* Controls */
+.panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:16px;margin:14px 0;display:grid;gap:12px}
+.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:900px){.row{grid-template-columns:1fr}}
+label{font-weight:600;font-size:14px}
+select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);font:inherit}
+
+/* Badges */
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:6px 10px;font-size:12px;background:#fff}
+.badge.teal{color:#0f766e;border-color:#99f6e4}
+.badge.magenta{color:#be2bcf;border-color:#f5d0fe}
+
+/* Grid cards */
+.grid{display:grid;gap:16px}
+.cards-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:1000px){.cards-3{grid-template-columns:1fr}}
+.card{border:1px solid var(--border);background:#fff;border-radius:16px;padding:16px}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0 0 6px;color:var(--muted)}
+.tag{display:inline-block;background:linear-gradient(90deg,var(--teal),var(--magenta));-webkit-background-clip:text;-webkit-text-fill-color:transparent;font-weight:700;font-size:12px}
+
+/* Tool pills */
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tool{border:1px solid var(--border);border-radius:999px;padding:6px 10px;font-size:12px;background:#fff}
+.tool img{height:14px;vertical-align:-2px;margin-right:6px}
+
+/* Donut-like bar */
+.viz{border:1px solid var(--border);border-radius:16px;padding:16px;background:#fff}
+.bar{height:16px;border-radius:999px;background:linear-gradient(90deg,#14b8a6,#6d28d9,#d946ef,#86efac);filter:drop-shadow(0 1px 2px rgba(0,0,0,.12))}
+.viz p{margin:8px 0 0;color:var(--muted);font-size:14px}
+
+/* Footer */
+small.muted{color:var(--muted)}
+hr{border:0;border-top:1px solid var(--border);margin:20px 0}
+.btn{display:inline-block;background:var(--teal);color:#fff;border-radius:10px;padding:10px 14px;border:0;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.6;cursor:not-allowed}
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>IMSG VIM — AI Stack Recommender</h1>
+    <p class="sub">Pick an industry. The assistant maps it to the <b>Venture Intelligence Model</b> (VIM) and recommends tools across <em>Venture Build</em>, <em>Venture Launch</em>, and <em>Cross-Cutting</em> layers.</p>
+
+    <div class="badges">
+      <span class="badge teal">IMSG</span>
+      <span class="badge teal">IMSG VIM</span>
+      <span class="badge magenta">TBPIEB</span>
+      <span class="badge magenta">WBT with T&amp;T</span>
+    </div>
+
+    <div class="panel">
+      <div class="row">
+        <div>
+          <label>Industry</label>
+          <select id="industry">
+            <option>Healthcare</option>
+            <option>Education</option>
+            <option>Food</option>
+            <option>Construction</option>
+            <option>Financial Services</option>
+            <option>Retail</option>
+            <option>Logistics</option>
+            <option>Public Sector</option>
+          </select>
+        </div>
+        <div>
+          <label>Division (optional)</label>
+          <select id="division">
+            <option value="">—</option>
+            <option>Clinical Ops</option>
+            <option>Schools</option>
+            <option>Quick-Service Restaurants</option>
+            <option>Heavy Civil</option>
+            <option>Payments</option>
+          </select>
+        </div>
+        <div>
+          <label>Subgroup (optional)</label>
+          <select id="subgroup">
+            <option value="">—</option>
+            <option>Patient Intake</option>
+            <option>LMS</option>
+            <option>Recipe &amp; Costing</option>
+            <option>Scheduling &amp; Field</option>
+            <option>KYC/AML</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <button id="go" class="btn">Generate AI Recommendation</button>
+        <span id="status" style="margin-left:10px"></span>
+      </div>
+    </div>
+
+    <div id="results" style="display:none">
+      <div class="viz">
+        <div class="bar"></div>
+        <p id="klass" class="muted"></p>
+      </div>
+
+      <div class="grid cards-3" style="margin-top:16px">
+        <div class="card" id="vb">
+          <span class="tag">Venture Build</span>
+          <h3>Engineering / Prototyping</h3>
+          <div id="vbItems"></div>
+        </div>
+
+        <div class="card" id="vl">
+          <span class="tag" style="-webkit-text-fill-color:transparent">Venture Launch</span>
+          <h3>Product Management</h3>
+          <div id="vlItems"></div>
+        </div>
+
+        <div class="card" id="cc">
+          <span class="tag" style="-webkit-text-fill-color:transparent">Cross-Cutting</span>
+          <h3>Governance / Security / IP</h3>
+          <div id="ccItems"></div>
+        </div>
+      </div>
+
+      <hr />
+      <div class="card">
+        <h3>Stakeholders</h3>
+        <div id="stakeholders"></div>
+      </div>
+
+      <div style="margin-top:16px">
+        <h3>Quick Start</h3>
+        <ol id="qs"></ol>
+      </div>
+    </div>
+
+    <hr />
+    <small class="muted">IMSG • IMSG VIM • TBPIEB • WBT with T&amp;T • Theme: teal/magenta/indigo/mint.</small>
+  </div>
+
+<script>
+const $ = sel => document.querySelector(sel);
+
+function pill(text){
+  const span = document.createElement("span");
+  span.className = "tool";
+  span.textContent = text;
+  return span;
+}
+function itemBlock(item){
+  const wrap = document.createElement("div");
+  wrap.style.marginBottom = "10px";
+  const h4 = document.createElement("p");
+  h4.style.fontWeight = "700";
+  h4.textContent = "• " + item.name;
+  const why = document.createElement("p");
+  why.textContent = item.why;
+
+  const toolRow = document.createElement("div");
+  toolRow.className = "tools";
+  (item.tools || []).slice(0,6).forEach(t=>{
+    const b = document.createElement("span");
+    b.className = "tool";
+    b.innerHTML = (t.logo ? `<img src="${t.logo}" alt="">` : "") + `${t.name} — ${t.category}`;
+    toolRow.appendChild(b);
+  });
+
+  wrap.appendChild(h4);
+  wrap.appendChild(why);
+  if((item.tools||[]).length) wrap.appendChild(toolRow);
+  return wrap;
+}
+
+$("#go").addEventListener("click", async ()=>{
+  $("#status").textContent = "Thinking…";
+  $("#go").disabled = true;
+  try{
+    const body = {
+      industry: $("#industry").value,
+      division: $("#division").value,
+      subgroup: $("#subgroup").value
+    };
+    const resp = await fetch("/api/recommend", {
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify(body)
+    });
+    const json = await resp.json();
+    if(!json.ok) throw new Error(json.error || "API error");
+    const d = json.data;
+
+    // Classification line
+    const klass = `${d.industry} • ${d.classification?.system || "—"} • ${Array.isArray(d.classification?.path)? d.classification.path.join(" › ") : ""}`;
+    $("#klass").textContent = klass;
+
+    // Sections
+    const vb = d.vim_map?.venture_build?.items || [];
+    const vl = d.vim_map?.venture_launch?.items || [];
+    const cc = d.vim_map?.cross_cutting?.items || [];
+
+    const vbWrap = $("#vbItems"); vbWrap.innerHTML = "";
+    const vlWrap = $("#vlItems"); vlWrap.innerHTML = "";
+    const ccWrap = $("#ccItems"); ccWrap.innerHTML = "";
+
+    vb.forEach(it => vbWrap.appendChild(itemBlock(it)));
+    vl.forEach(it => vlWrap.appendChild(itemBlock(it)));
+    cc.forEach(it => ccWrap.appendChild(itemBlock(it)));
+
+    // Stakeholders
+    const st = d.stakeholders || {};
+    const stWrap = $("#stakeholders"); stWrap.innerHTML = "";
+    ["entrepreneurs","investors","validators","partners"].forEach(key=>{
+      const arr = st[key] || [];
+      if(!arr.length) return;
+      const sec = document.createElement("div");
+      sec.style.marginBottom = "8px";
+      const title = document.createElement("p");
+      title.style.fontWeight = "700";
+      title.textContent = key[0].toUpperCase() + key.slice(1);
+      sec.appendChild(title);
+      arr.forEach(x=>{
+        const line = document.createElement("div");
+        line.appendChild(pill(`${x.role} — ${x.needs}`));
+        sec.appendChild(line);
+      });
+      stWrap.appendChild(sec);
+    });
+
+    // Quick start
+    const qs = $("#qs"); qs.innerHTML = "";
+    (d.quick_start || []).forEach(step=>{
+      const li = document.createElement("li");
+      li.textContent = step;
+      qs.appendChild(li);
+    });
+
+    $("#results").style.display = "block";
+    $("#status").textContent = "Done";
+  }catch(e){
+    console.error(e);
+    $("#status").textContent = "Error. Check server logs.";
+  }finally{
+    $("#go").disabled = false;
+    setTimeout(()=>$("#status").textContent="", 2000);
+  }
+});
+</script>
+</body>
+</html>
+
+How to run on Replit (quick)
+
+Create a new Node.js Repl.
+
+Add the four files above (package.json, server.js, public/index.html).
+
+In Secrets, add OPENAI_API_KEY.
+
+Click Run. Replit will serve at the shown URL.
+
+Pick an industry → Generate AI Recommendation → see VIM-mapped stacks render live.
+
+What this gives you
+
+Server-side OpenAI calls (secure key)
+
+Neutral, mix-and-match tool options mapped to Venture Build / Venture Launch / Cross-Cutting
+
+Stakeholder view (entrepreneurs, investors, validators, partners)
+
+Your culture & badges (IMSG, IMSG VIM, TBPIEB, WBT with T&T)
+
+Brand-aligned UI in teal/magenta/indigo/mint
